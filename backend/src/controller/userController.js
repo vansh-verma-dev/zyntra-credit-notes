@@ -3,55 +3,47 @@ const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const User = require("../models/authModels.js");
 const Otp = require("../models/otp.js");
-const dotenv = require("dotenv").config();
 
 const generateToken = (user) =>
   jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN,
+    expiresIn: process.env.JWT_EXPIRES_IN || "7d",
   });
 
 const parseIdentifier = (value) => {
   const text = String(value || "").trim().toLowerCase();
   if (/^\d{10}$/.test(text)) return { type: "phone", value: "+91" + text };
-  if (/^[^\s@]+@[^\s@]+s/.test(text)) return { type: "email", value: text };
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return { type: "email", value: text };
   return null;
 };
 
-const fail = (res, status, message) => {
+const fail = (res, status, message) =>
   res.status(status).json({ success: false, message });
-}
-
- 
-
 
 const sendOtp = async (req, res) => {
   try {
-    const { identifier, name } = req.body;
+    const { identifier } = req.body || {};
 
     const id = parseIdentifier(identifier);
     if (!id) return fail(res, 400, "Enter a valid mobile number or email");
 
     const existing = await Otp.findOne({ identifier: id.value });
     if (existing && Date.now() - existing.createdAt.getTime() < 60 * 1000) {
-      return fail(res, 429, "try again after 1 minuites");
-    };
+      return fail(res, 429, "Please try again after 1 minute");
+    }
 
     const otp = String(crypto.randomInt(100000, 1000000));
     const otpHash = await bcrypt.hash(otp, 10);
 
     await Otp.deleteMany({ identifier: id.value });
-
     await Otp.create({
-      name: name.trim(),
       identifier: id.value,
       otpHash,
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000)
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
     });
 
     if (process.env.NODE_ENV === "development") {
       console.log("OTP for", id.value, ":", otp);
     }
-
 
     return res.status(200).json({ success: true, message: "OTP sent" });
   } catch (error) {
@@ -60,10 +52,9 @@ const sendOtp = async (req, res) => {
   }
 };
 
-
 const verifyOtp = async (req, res) => {
   try {
-    const { identifier, otp } = req.body;
+    const { identifier, otp } = req.body || {};
 
     const id = parseIdentifier(identifier);
     if (!id || !/^\d{6}$/.test(String(otp))) {
@@ -74,10 +65,8 @@ const verifyOtp = async (req, res) => {
       { identifier: id.value, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } },
       { $inc: { attempts: 1 } },
       { new: true }
-    )
-
-    if (!record) return fail(res, 400, "OTP expired ");
-
+    );
+    if (!record) return fail(res, 400, "OTP expired, please request a new one");
 
     const isMatch = await bcrypt.compare(String(otp), record.otpHash);
     if (!isMatch) return fail(res, 400, "Wrong OTP");
@@ -89,7 +78,7 @@ const verifyOtp = async (req, res) => {
     const isNewUser = !user;
 
     if (!user) {
-      user = new User({ name: record.name, [id.type]: id.value, provider: id.type });
+      user = new User({ [id.type]: id.value, provider: id.type });
     }
     user.lastLoginAt = new Date();
     await user.save();
@@ -101,7 +90,6 @@ const verifyOtp = async (req, res) => {
       token: generateToken(user),
       user: { _id: user._id, name: user.name, phone: user.phone, email: user.email },
     });
-
   } catch (error) {
     console.error(error);
     return fail(res, 500, "Verification failed");
