@@ -28,12 +28,6 @@ const sendOtp = async (req, res) => {
   try {
     const { identifier, name } = req.body;
 
-    if (typeof name !== "string" || name.trim().length < 2) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Name is required (min 2 letters)" });
-    }
-
     const id = parseIdentifier(identifier);
     if (!id) return fail(res, 400, "Enter a valid mobile number or email");
 
